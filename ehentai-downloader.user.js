@@ -4,7 +4,7 @@
 // @updateURL    https://raw.githubusercontent.com/GX6zm/ehentai-read/main/ehentai-downloader.user.js
 // @downloadURL  https://raw.githubusercontent.com/GX6zm/ehentai-read/main/ehentai-downloader.user.js
 // @homepageURL  https://github.com/GX6zm/ehentai-read
-// @version      1.4.3
+// @version      1.5.0
 // @description  在 E-Hentai / ExHentai 一键打包下载画廊原图：多画廊队列、断点续传、失败重试、限速保护、逐图存文件夹
 // @author       local
 // @match        https://e-hentai.org/*
@@ -1182,63 +1182,193 @@
    * ====================================================================== */
   const CSS = `
     :host { all: initial; }
+    *, *::before, *::after { box-sizing: border-box; }
     .panel {
-      position: fixed; right: 16px; bottom: 16px; width: 340px;
-      font: 12px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-      color: #e8e8ea; background: #1c1d21; border: 1px solid #35363c;
-      border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.45);
+      position: fixed; right: 16px; bottom: 16px; width: 356px; max-width: calc(100vw - 24px);
+      font: 12px/1.5 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #f4f4f5;
+      background: rgba(20, 20, 22, 0.94);
+      -webkit-backdrop-filter: blur(22px) saturate(160%);
+      backdrop-filter: blur(22px) saturate(160%);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 16px;
+      box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
       z-index: 2147483000; overflow: hidden; user-select: none;
     }
-    .head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #24252b; cursor: move; }
-    .head b { font-size: 12px; font-weight: 600; letter-spacing: .3px; }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 6px #4ade80; }
-    .dot.busy { background: #fbbf24; box-shadow: 0 0 6px #fbbf24; animation: p 1s infinite; }
-    @keyframes p { 50% { opacity: .35; } }
+    .head {
+      display: flex; align-items: center; gap: 8px; padding: 11px 12px 10px 14px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      cursor: move;
+    }
+    .brand { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+    .brand-icon {
+      width: 22px; height: 22px; border-radius: 7px; flex: none;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      color: #e4e4e7;
+    }
+    .head b { font-size: 12.5px; font-weight: 600; letter-spacing: -0.01em; color: #f4f4f5; white-space: nowrap; }
+    .dot {
+      width: 7px; height: 7px; border-radius: 50%; flex: none;
+      background: #34d399; box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.14);
+      transition: background 160ms ease, box-shadow 160ms ease;
+    }
+    .dot.busy {
+      background: #60a5fa; box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.18);
+      animation: ehdl-pulse 1.3s ease-in-out infinite;
+    }
+    @keyframes ehdl-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.38; } }
+    @media (prefers-reduced-motion: reduce) { .dot.busy { animation: none; } }
     .grow { flex: 1; }
-    .icon { background: none; border: 0; color: #9a9ba2; font-size: 14px; cursor: pointer; padding: 0 3px; line-height: 1; }
-    .icon:hover { color: #fff; }
-    .body { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .icon {
+      width: 26px; height: 26px; border-radius: 8px;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: transparent; border: 1px solid transparent;
+      color: #71717a; cursor: pointer; padding: 0;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .icon:hover { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.08); color: #f4f4f5; }
+    .body { padding: 12px; display: flex; flex-direction: column; gap: 9px; }
     .row { display: flex; gap: 6px; align-items: center; }
-    .row.small { font-size: 11px; color: #9a9ba2; }
+    .row.grid-3 { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 6px; }
+    .row.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+    .row.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .row.small { font-size: 11px; color: #71717a; font-family: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
     button.btn {
-      background: #2f3138; color: #e8e8ea; border: 1px solid #3d3f47; border-radius: 6px;
-      padding: 5px 9px; font-size: 12px; cursor: pointer; font-family: inherit; white-space: nowrap;
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: 30px; padding: 5px 10px;
+      background: rgba(255, 255, 255, 0.055); color: #e4e4e7;
+      border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 9px;
+      font-size: 12px; font-weight: 500; cursor: pointer; font-family: inherit; white-space: nowrap;
+      transition: background 140ms cubic-bezier(.22, 1, .36, 1), border-color 140ms ease, color 140ms ease, transform 100ms ease;
     }
-    button.btn:hover { background: #3a3d45; }
-    button.btn:disabled { opacity: .4; cursor: not-allowed; }
-    button.btn.primary { background: #2b6cb0; border-color: #3182ce; }
-    button.btn.primary:hover { background: #3182ce; }
+    button.btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.11); border-color: rgba(255, 255, 255, 0.16); color: #ffffff; }
+    button.btn:active:not(:disabled) { transform: scale(0.97); }
+    button.btn:disabled { opacity: 0.38; cursor: not-allowed; }
+    button.btn.primary {
+      background: #f4f4f5; border-color: transparent; color: #09090b; font-weight: 600;
+    }
+    button.btn.primary:hover:not(:disabled) { background: #ffffff; color: #09090b; }
+    button.btn.subtle { min-height: 27px; font-size: 11.5px; padding: 4px 6px; background: rgba(255, 255, 255, 0.035); color: #a1a1aa; }
+    button.btn.subtle:hover:not(:disabled) { color: #f4f4f5; background: rgba(255, 255, 255, 0.09); }
+    button.btn.subtle.is-active { color: #60a5fa; border-color: rgba(96, 165, 250, 0.32); background: rgba(59, 130, 246, 0.12); }
+    button.btn:focus-visible, .icon:focus-visible, .mini:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2px solid #60a5fa; outline-offset: 1px;
+    }
+    .status-card {
+      padding: 9px 11px;
+      border-radius: 11px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .stat { font-size: 12px; color: #e4e4e7; word-break: break-word; min-height: 17px; font-variant-numeric: tabular-nums; }
+    .bar { height: 4px; background: rgba(255, 255, 255, 0.08); border-radius: 999px; overflow: hidden; }
+    .bar > i {
+      display: block; height: 100%; width: 0; border-radius: 999px;
+      background: linear-gradient(90deg, #3b82f6, #93c5fd);
+      transition: width 220ms cubic-bezier(.22, 1, .36, 1);
+    }
+    #meta:empty { display: none; }
     input[type=text], input[type=number], textarea, select {
-      background: #15161a; color: #e8e8ea; border: 1px solid #3a3c44; border-radius: 6px;
-      padding: 5px 7px; font-size: 12px; font-family: inherit; width: 100%; box-sizing: border-box;
+      background: rgba(0, 0, 0, 0.32); color: #f4f4f5;
+      border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 9px;
+      padding: 6px 9px; font-size: 12px; font-family: inherit; width: 100%;
+      transition: border-color 140ms ease, background 140ms ease;
     }
+    input[type=text]::placeholder, textarea::placeholder { color: #52525b; }
+    input[type=text]:hover, input[type=number]:hover, select:hover { border-color: rgba(255, 255, 255, 0.16); }
+    select { cursor: pointer; }
+    select option { background: #18181b; color: #f4f4f5; }
     textarea { resize: vertical; min-height: 46px; }
-    .stat { font-size: 12px; color: #cfd0d4; word-break: break-all; min-height: 18px; }
-    .bar { height: 4px; background: #303239; border-radius: 2px; overflow: hidden; }
-    .bar > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #2b6cb0, #4ade80); transition: width .25s; }
+    .qlist {
+      display: flex; flex-direction: column; gap: 4px;
+      max-height: 112px; overflow: auto;
+      scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.16) transparent;
+    }
+    .qlist:empty { display: none; }
+    .qitem {
+      display: flex; gap: 8px; align-items: center;
+      padding: 5px 8px; border-radius: 8px;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid rgba(255, 255, 255, 0.045);
+      font-size: 11px; color: #a1a1aa;
+    }
+    .qitem .s {
+      flex: none; padding: 1px 6px; border-radius: 999px;
+      font-size: 10px; font-weight: 500;
+      background: rgba(255, 255, 255, 0.06); color: #a1a1aa;
+    }
+    .qitem .u { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; color: #d4d4d8; }
+    .qitem.done .s { background: rgba(52, 211, 153, 0.12); color: #34d399; }
+    .qitem.running .s { background: rgba(96, 165, 250, 0.14); color: #60a5fa; }
+    .qitem.error .s, .qitem.stopped .s { background: rgba(248, 113, 113, 0.12); color: #f87171; }
+    .settings {
+      display: flex; flex-direction: column; gap: 7px;
+      padding: 10px 11px; border-radius: 11px;
+      background: rgba(255, 255, 255, 0.028);
+      border: 1px solid rgba(255, 255, 255, 0.065);
+    }
+    .settings label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: #d4d4d8; }
+    .settings label > span:first-child { flex: 1; color: #a1a1aa; }
+    .settings input[type=number] { width: 68px; padding: 4px 7px; text-align: right; font-variant-numeric: tabular-nums; }
+    .settings select { width: 126px; padding: 4px 7px; }
+    .settings input[type=checkbox] {
+      position: relative; appearance: none; -webkit-appearance: none;
+      width: 30px; height: 17px; margin: 0; flex: none;
+      border-radius: 999px; cursor: pointer;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      transition: background 160ms ease, border-color 160ms ease;
+    }
+    .settings input[type=checkbox]::after {
+      content: ""; position: absolute; top: 2px; left: 2px;
+      width: 11px; height: 11px; border-radius: 50%;
+      background: #d4d4d8;
+      transition: transform 160ms cubic-bezier(.22, 1, .36, 1), background 160ms ease;
+    }
+    .settings input[type=checkbox]:checked { background: #3b82f6; border-color: #3b82f6; }
+    .settings input[type=checkbox]:checked::after { transform: translateX(13px); background: #ffffff; }
+    .presets { display: inline-flex; gap: 4px; }
+    .presets a {
+      display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
+      border-radius: 999px; font-size: 11px; text-decoration: none;
+      color: #a1a1aa; background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .presets a:hover { color: #f4f4f5; background: rgba(255, 255, 255, 0.11); border-color: rgba(255, 255, 255, 0.16); }
     .log {
-      max-height: 108px; overflow: auto; background: #131418; border-radius: 6px; padding: 6px;
-      font: 11px/1.5 ui-monospace, Consolas, monospace; color: #9a9ba2; user-select: text;
+      max-height: 108px; overflow: auto;
+      background: rgba(0, 0, 0, 0.34);
+      border: 1px solid rgba(255, 255, 255, 0.055);
+      border-radius: 10px; padding: 7px 9px;
+      font: 11px/1.55 "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+      color: #71717a; user-select: text;
+      scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.16) transparent;
     }
     .log div.err { color: #f87171; }
     .log div.warn { color: #fbbf24; }
-    .log div.ok { color: #4ade80; }
-    .qlist { display: flex; flex-direction: column; gap: 3px; max-height: 116px; overflow: auto; }
-    .qitem { display: flex; gap: 6px; align-items: center; font-size: 11px; color: #b9bac0; }
-    .qitem .s { width: 46px; flex: none; }
-    .qitem .u { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
-    .qitem.done .s { color: #4ade80; }
-    .qitem.running .s { color: #fbbf24; }
-    .qitem.error .s { color: #f87171; }
-    .qitem.stopped .s { color: #f87171; }
+    .log div.ok { color: #34d399; }
     .hidden { display: none !important; }
-    .settings { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid #303239; padding-top: 8px; }
-    .settings label { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #b9bac0; }
-    .settings label span { flex: 1; }
-    .settings input[type=number] { width: 62px; }
-    .mini { position: fixed; right: 16px; bottom: 16px; z-index: 2147483000;
-      background: #2b6cb0; color: #fff; border: 0; border-radius: 16px; padding: 6px 12px;
-      font: 12px -apple-system, "Microsoft YaHei", sans-serif; cursor: pointer; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
+    .mini {
+      position: fixed; right: 16px; bottom: 16px; z-index: 2147483000;
+      display: inline-flex; align-items: center; gap: 7px;
+      background: rgba(20, 20, 22, 0.92); color: #f4f4f5;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 999px; padding: 7px 13px 7px 11px;
+      font: 500 12px/1 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      cursor: pointer;
+      backdrop-filter: blur(20px) saturate(160%);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
+      box-shadow: 0 12px 32px -6px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      transition: transform 140ms cubic-bezier(.22, 1, .36, 1), background 140ms ease, border-color 140ms ease;
+    }
+    .mini:hover { background: rgba(30, 30, 34, 0.96); border-color: rgba(255, 255, 255, 0.2); transform: translateY(-1px); }
+    .mini:active { transform: translateY(0) scale(0.97); }
+    .mini-dot { width: 6px; height: 6px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.15); }
+    .mini-dot.busy { background: #60a5fa; box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.2); animation: ehdl-pulse 1.3s ease-in-out infinite; }
   `;
 
   const STATUS_TEXT = {
@@ -1256,52 +1386,70 @@
     const root = host.attachShadow({ mode: 'open' });
     root.innerHTML = `
       <style>${CSS}</style>
-      <button class="mini" id="mini">EH 下载器</button>
+      <button class="mini" id="mini" type="button">
+        <span class="mini-dot" id="mini-dot" aria-hidden="true"></span>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        <span>EH 下载器</span>
+      </button>
       <div class="panel hidden">
         <div class="head" id="drag">
-          <span class="dot" id="dot"></span><b>EH 画廊下载器</b>
+          <span class="brand">
+            <span class="brand-icon" aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+            </span>
+            <b>EH 画廊下载器</b>
+          </span>
+          <span class="dot" id="dot"></span>
           <span class="grow"></span>
-          <button class="icon" id="btn-collapse">—</button>
+          <button class="icon" id="btn-collapse" type="button" title="收起面板" aria-label="收起面板">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
         </div>
         <div class="body">
-          <div class="row">
-            <button class="btn primary" id="btn-cur">下载本画廊</button>
-            <button class="btn" id="btn-queue">加入队列</button>
-            <button class="btn" id="btn-go">开始队列</button>
+          <div class="row grid-3">
+            <button class="btn primary" id="btn-cur" type="button">下载本画廊</button>
+            <button class="btn" id="btn-queue" type="button">加入队列</button>
+            <button class="btn" id="btn-go" type="button">开始队列</button>
           </div>
-          <div class="stat" id="stat">就绪</div>
-          <div class="bar"><i id="bar"></i></div>
-          <div class="row small"><span id="meta"></span></div>
-          <div class="row">
-            <button class="btn" id="btn-pause">暂停</button>
-            <button class="btn" id="btn-stop">停止</button>
-            <button class="btn" id="btn-settings">设置</button>
-            <button class="btn" id="btn-clear">清空队列</button>
+          <div class="status-card">
+            <div class="stat" id="stat">就绪</div>
+            <div class="bar"><i id="bar"></i></div>
+            <div class="row small"><span id="meta"></span></div>
+          </div>
+          <div class="row grid-4">
+            <button class="btn subtle" id="btn-pause" type="button">暂停</button>
+            <button class="btn subtle" id="btn-stop" type="button">停止</button>
+            <button class="btn subtle" id="btn-settings" type="button">设置</button>
+            <button class="btn subtle" id="btn-clear" type="button">清空队列</button>
           </div>
           <div class="qlist" id="qlist"></div>
           <div class="row">
-            <input type="text" id="inp-urls" placeholder="粘贴画廊链接，每行一个，然后点「加入队列」">
+            <input type="text" id="inp-urls" placeholder="粘贴画廊链接，Ctrl+Enter 加入队列">
           </div>
-          <div class="row">
-            <button class="btn" id="btn-page">抓取本页画廊</button>
-            <button class="btn" id="btn-fav">抓取收藏夹</button>
+          <div class="row grid-2">
+            <button class="btn" id="btn-page" type="button">抓取本页画廊</button>
+            <button class="btn" id="btn-fav" type="button">抓取收藏夹</button>
           </div>
           <div class="settings hidden" id="settings">
             <label><span>保存方式</span>
-              <select id="set-mode" style="width:120px">
+              <select id="set-mode">
                 <option value="zip">打包 ZIP</option>
                 <option value="folder">逐图存文件夹</option>
               </select>
             </label>
             <label><span>并发请求数</span><input type="number" id="set-conc" min="1" max="12" step="1"></label>
-            <label><span>请求间隔(ms)</span><input type="number" id="set-gap" min="0" max="5000" step="100"></label>
+            <label><span>请求间隔 (ms)</span><input type="number" id="set-gap" min="0" max="5000" step="100"></label>
             <label><span>附带 info.txt</span><input type="checkbox" id="set-info"></label>
             <label><span>重扫画廊页</span><input type="checkbox" id="set-rescan"></label>
             <label><span>webp 转 jpg</span><input type="checkbox" id="set-webp"></label>
-            <label><span>速度预设</span><span style="display:flex;gap:8px">
-              <a href="#" id="set-eco" style="color:#8ab4f8;text-decoration:none">保守</a>
-              <a href="#" id="set-default" style="color:#8ab4f8;text-decoration:none">默认</a>
-              <a href="#" id="set-turbo" style="color:#8ab4f8;text-decoration:none">极速</a>
+            <label><span>速度预设</span><span class="presets">
+              <a href="#" id="set-eco">保守</a>
+              <a href="#" id="set-default">默认</a>
+              <a href="#" id="set-turbo">极速</a>
             </span></label>
           </div>
           <div class="log" id="log"></div>
@@ -1313,6 +1461,7 @@
     const $ = (id) => root.getElementById(id);
     const panel = root.querySelector('.panel');
     const mini = $('mini');
+    const miniDot = $('mini-dot');
     const dot = $('dot');
     const stat = $('stat');
     const bar = $('bar');
@@ -1334,7 +1483,9 @@
       info(msg) { stat.textContent = msg; },
       progress(evt) {
         const { phase, done = 0, total = 0, bytes = 0, eta = 0, size = 0, pages = 0, bps = 0 } = evt;
-        dot.classList.toggle('busy', phase !== '空闲' && phase !== '就绪');
+        const busy = phase !== '空闲' && phase !== '就绪';
+        dot.classList.toggle('busy', busy);
+        if (miniDot) miniDot.classList.toggle('busy', busy);
         if (total > 0) {
           const pct = Math.min(100, (done / total) * 100);
           bar.style.width = pct.toFixed(1) + '%';
@@ -1378,8 +1529,10 @@
     });
     window.addEventListener('mousemove', (e) => {
       if (!dragging) return;
-      panel.style.left = Math.max(0, Math.min(window.innerWidth - 340, e.clientX - dx)) + 'px';
-      panel.style.top = Math.max(0, Math.min(window.innerHeight - 60, e.clientY - dy)) + 'px';
+      const maxX = Math.max(0, window.innerWidth - (panel.offsetWidth || 356));
+      const maxY = Math.max(0, window.innerHeight - 52);
+      panel.style.left = Math.max(0, Math.min(maxX, e.clientX - dx)) + 'px';
+      panel.style.top = Math.max(0, Math.min(maxY, e.clientY - dy)) + 'px';
     });
     window.addEventListener('mouseup', () => { dragging = false; });
 
@@ -1393,7 +1546,8 @@
       $('set-webp').checked = settings.webpToJpg !== false;
     };
     $('btn-settings').addEventListener('click', () => {
-      settingsBox.classList.toggle('hidden');
+      const hidden = settingsBox.classList.toggle('hidden');
+      $('btn-settings').classList.toggle('is-active', !hidden);
       syncSettings();
     });
     $('set-mode').addEventListener('change', (e) => { settings.mode = e.target.value; saveSettings(); });

@@ -4,7 +4,7 @@
 // @updateURL    https://raw.githubusercontent.com/GX6zm/ehentai-read/main/ehentai-i18n.user.js
 // @downloadURL  https://raw.githubusercontent.com/GX6zm/ehentai-read/main/ehentai-i18n.user.js
 // @homepageURL  https://github.com/GX6zm/ehentai-read
-// @version      2.0.1
+// @version      2.1.0
 // @description  把 E-Hentai / ExHentai 的界面文案翻译成中文：内置词库离线可用，可选在线机翻兜底；只翻译界面，不碰标题/标签/评论
 // @author       local
 // @match        https://e-hentai.org/*
@@ -482,27 +482,65 @@
     if (document.querySelector('#ehzh-host')) return;
     const host = document.createElement('div');
     host.id = 'ehzh-host';
+    host.dataset.tone = 'idle';
     host.innerHTML = `
       <div class="ehzh-bar">
-        <span class="ehzh-title">汉化</span>
-        <button type="button" data-act="now" title="手动翻译当前页面">翻译</button>
-        <button type="button" data-act="undo" title="撤销本页所有翻译">撤销</button>
-        <button type="button" data-act="hide" title="隐藏面板">×</button>
+        <span class="ehzh-brand">
+          <svg class="ehzh-mark" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/>
+            <path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>
+          </svg>
+          <span class="ehzh-title">汉化</span>
+        </span>
+        <span class="ehzh-actions">
+          <button type="button" class="ehzh-primary" data-act="now" title="手动翻译当前页面">翻译</button>
+          <button type="button" data-act="undo" title="撤销本页所有翻译">撤销</button>
+          <button type="button" class="ehzh-icon" data-act="hide" title="隐藏面板（双击页面空白处恢复）" aria-label="隐藏面板">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </span>
       </div>
-      <div class="ehzh-out">就绪</div>`;
+      <div class="ehzh-status-row">
+        <span class="ehzh-dot" aria-hidden="true"></span>
+        <div class="ehzh-out">就绪</div>
+      </div>`;
     Object.assign(host.style, {
-      position: 'fixed', left: '12px', bottom: '12px', zIndex: '2147483646',
-      background: 'rgba(28,28,30,.94)', color: '#f2f2f7', border: '1px solid #3a3a3c',
-      borderRadius: '10px', padding: '8px', fontSize: '12px', lineHeight: '1.5',
-      fontFamily: 'system-ui, sans-serif', boxShadow: '0 6px 24px rgba(0,0,0,.35)',
-      minWidth: '150px', userSelect: 'none',
+      position: 'fixed', left: '14px', bottom: '14px', zIndex: '2147483646',
+      background: 'rgba(20, 20, 22, 0.92)', color: '#f4f4f5',
+      border: '1px solid rgba(255, 255, 255, 0.08)',
+      borderRadius: '14px', padding: '9px 10px 8px',
+      fontSize: '12px', lineHeight: '1.45',
+      fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
+      boxShadow: '0 20px 48px -12px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+      backdropFilter: 'blur(20px) saturate(160%)',
+      WebkitBackdropFilter: 'blur(20px) saturate(160%)',
+      minWidth: '188px', maxWidth: '280px', userSelect: 'none', boxSizing: 'border-box',
     });
     const st = document.createElement('style');
-    st.textContent = `#ehzh-host .ehzh-bar{display:flex;align-items:center;gap:6px;margin-bottom:6px;cursor:move}
-      #ehzh-host .ehzh-title{font-weight:600;margin-right:auto}
-      #ehzh-host button{all:unset;cursor:pointer;padding:2px 7px;border-radius:6px;background:#3a3a3c;color:#f2f2f7}
-      #ehzh-host button:hover{background:#48484a}
-      #ehzh-host .ehzh-out{color:#aeaeb2;max-width:260px;word-break:break-all;min-height:16px}`;
+    st.textContent = `
+      #ehzh-host,#ehzh-host *{box-sizing:border-box}
+      #ehzh-host .ehzh-bar{display:flex;align-items:center;gap:8px;margin-bottom:7px;cursor:move}
+      #ehzh-host .ehzh-brand{display:inline-flex;align-items:center;gap:6px;margin-right:auto;color:#f4f4f5;white-space:nowrap}
+      #ehzh-host .ehzh-mark{color:#a1a1aa;flex:none}
+      #ehzh-host .ehzh-title{font-size:12px;font-weight:600;letter-spacing:-0.01em}
+      #ehzh-host .ehzh-actions{display:inline-flex;align-items:center;gap:4px}
+      #ehzh-host button{all:unset;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;height:24px;padding:0 9px;border-radius:7px;font-size:11px;font-weight:500;background:rgba(255,255,255,.06);color:#e4e4e7;border:1px solid rgba(255,255,255,.08);transition:background 140ms cubic-bezier(.22,1,.36,1),border-color 140ms ease,color 140ms ease,transform 100ms ease}
+      #ehzh-host button:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.16);color:#fff}
+      #ehzh-host button:active{transform:scale(.96)}
+      #ehzh-host button:focus-visible{outline:2px solid #60a5fa;outline-offset:1px}
+      #ehzh-host button.ehzh-primary{background:#f4f4f5;color:#09090b;border-color:transparent;font-weight:600}
+      #ehzh-host button.ehzh-primary:hover{background:#fff;color:#09090b}
+      #ehzh-host button.ehzh-icon{width:24px;padding:0;background:transparent;border-color:transparent;color:#71717a}
+      #ehzh-host button.ehzh-icon:hover{background:rgba(255,255,255,.08);color:#f4f4f5}
+      #ehzh-host .ehzh-status-row{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:8px;background:rgba(0,0,0,.26);border:1px solid rgba(255,255,255,.05);min-height:24px}
+      #ehzh-host .ehzh-dot{width:6px;height:6px;border-radius:50%;flex:none;background:#71717a;transition:background 160ms ease,box-shadow 160ms ease}
+      #ehzh-host[data-tone="ok"] .ehzh-dot{background:#34d399;box-shadow:0 0 0 3px rgba(52,211,153,.14)}
+      #ehzh-host[data-tone="err"] .ehzh-dot{background:#f87171;box-shadow:0 0 0 3px rgba(248,113,113,.14)}
+      #ehzh-host[data-tone="busy"] .ehzh-dot{background:#60a5fa;box-shadow:0 0 0 3px rgba(96,165,250,.18)}
+      #ehzh-host .ehzh-out{color:#a1a1aa;font-size:11px;font-variant-numeric:tabular-nums;word-break:break-word;flex:1;min-width:0}
+      #ehzh-host[data-tone="ok"] .ehzh-out{color:#d4d4d8}
+      #ehzh-host[data-tone="err"] .ehzh-out{color:#fca5a5}
+    `;
     host.appendChild(st);
     (document.body || document.documentElement).appendChild(host);
 
@@ -510,16 +548,19 @@
     ui = {
       log(msg, kind = 'info') {
         out.textContent = msg;
-        out.style.color = kind === 'err' ? '#ff6961' : kind === 'ok' ? '#30d158' : '#aeaeb2';
+        host.dataset.tone = kind === 'err' ? 'err' : kind === 'ok' ? 'ok' : kind === 'busy' ? 'busy' : 'idle';
       },
-      setStatus(n) { out.textContent = n > 0 ? `已翻译 ${n} 处` : '没有可翻译的界面文案'; },
+      setStatus(n) {
+        out.textContent = n > 0 ? `已翻译 ${n} 处` : '没有可翻译的界面文案';
+        host.dataset.tone = n > 0 ? 'ok' : 'idle';
+      },
     };
     host.addEventListener('click', async (e) => {
       const btn = e.target.closest('button');
       if (!btn) return;
       const act = btn.dataset.act;
       if (act === 'now') {
-        ui.log('翻译中…');
+        ui.log('翻译中…', 'busy');
         try {
           const n = await translateDocument();
           ui.log(`本次翻译 ${n} 处`, 'ok');
@@ -528,7 +569,7 @@
         }
       } else if (act === 'undo') {
         revertAll();
-        ui.log('已撤销');
+        ui.log('已撤销', 'info');
       } else if (act === 'hide') {
         host.style.display = 'none';
         document.addEventListener('dblclick', () => { host.style.display = ''; }, { once: true });
@@ -538,13 +579,16 @@
     const bar = host.querySelector('.ehzh-bar');
     let drag = null;
     bar.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
       drag = { x: e.clientX, y: e.clientY, left: host.offsetLeft, top: host.offsetTop };
       bar.setPointerCapture(e.pointerId);
     });
     bar.addEventListener('pointermove', (e) => {
       if (!drag) return;
-      host.style.left = Math.max(0, drag.left + e.clientX - drag.x) + 'px';
-      host.style.top = Math.max(0, drag.top + e.clientY - drag.y) + 'px';
+      const maxX = Math.max(0, window.innerWidth - host.offsetWidth);
+      const maxY = Math.max(0, window.innerHeight - host.offsetHeight);
+      host.style.left = Math.max(0, Math.min(maxX, drag.left + e.clientX - drag.x)) + 'px';
+      host.style.top = Math.max(0, Math.min(maxY, drag.top + e.clientY - drag.y)) + 'px';
       host.style.bottom = 'auto';
     });
     bar.addEventListener('pointerup', () => { drag = null; });
