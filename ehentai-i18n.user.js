@@ -4,7 +4,7 @@
 // @updateURL    https://raw.githubusercontent.com/GX6zm/ehentai-read/main/ehentai-i18n.user.js
 // @downloadURL  https://raw.githubusercontent.com/GX6zm/ehentai-read/main/ehentai-i18n.user.js
 // @homepageURL  https://github.com/GX6zm/ehentai-read
-// @version      2.1.0
+// @version      2.2.0
 // @description  把 E-Hentai / ExHentai 的界面文案翻译成中文：内置词库离线可用，可选在线机翻兜底；只翻译界面，不碰标题/标签/评论
 // @author       local
 // @match        https://e-hentai.org/*
@@ -55,13 +55,18 @@
     '.gt', '.gtl', '.gtw', '.glink', '.glname',
     '.c1', '.c2', '.nbw',
   ];
+  const EXCLUDE_SEL = EXCLUDE.join(',');
 
   function isExcluded(el) {
     if (!el || el.nodeType !== 1) return false;
-    for (const sel of EXCLUDE) {
-      try { if (el.closest(sel)) return true; } catch (e) { /* 老浏览器忽略 */ }
+    try {
+      return Boolean(el.closest(EXCLUDE_SEL));
+    } catch (e) {
+      for (const sel of EXCLUDE) {
+        try { if (el.closest(sel)) return true; } catch (err) { /* 老浏览器忽略 */ }
+      }
+      return false;
     }
-    return false;
   }
 
   /* =========================================================================
@@ -219,7 +224,7 @@
     const t = text.trim();
     if (t.length < 2 || t.length > 800) return false;
     if (!/[a-z]/i.test(t)) return false;      // 纯数字/符号/日文汉字不动
-    if (CJK.test(t) && !settings.auto) return false;
+    if (CJK.test(t)) return false;
     return true;
   }
 
@@ -227,6 +232,8 @@
    * 4. 撤销记录
    * ====================================================================== */
   const records = [];
+  let translatedNodes = new WeakSet();
+  let titleTranslated = false;
 
   function revertAll() {
     while (records.length) {
@@ -236,9 +243,14 @@
           if (r.node && r.node.parentNode) r.node.nodeValue = r.orig;
         } else if (r.kind === 'anchor') {
           r.el.innerHTML = r.orig;
+          delete r.el.dataset.ehzhAnchor;
+        } else if (r.kind === 'title') {
+          document.title = r.orig;
         }
       } catch (e) { /* ignore */ }
     }
+    translatedNodes = new WeakSet();
+    titleTranslated = false;
   }
 
   /* =========================================================================
@@ -246,12 +258,29 @@
    * ====================================================================== */
   function collectTextNodes(root) {
     const out = [];
-    const walker = document.createTreeWalker(root || document.body || document.documentElement, 4 /* SHOW_TEXT */);
+    const base = root || document.body || document.documentElement;
+    if (!base || (base.nodeType === 1 && isExcluded(base))) return out;
+    const walker = document.createTreeWalker(
+      base,
+      5 /* SHOW_ELEMENT | SHOW_TEXT */,
+      {
+        acceptNode(node) {
+          if (node.nodeType === 1) {
+            try {
+              if (node.matches && node.matches(EXCLUDE_SEL)) return 2 /* FILTER_REJECT */;
+            } catch (e) {
+              if (isExcluded(node)) return 2 /* FILTER_REJECT */;
+            }
+            return 3 /* FILTER_SKIP */;
+          }
+          return 1 /* FILTER_ACCEPT */;
+        },
+      }
+    );
     let n;
     while ((n = walker.nextNode())) {
       const parent = n.parentElement;
       if (!parent) continue;
-      if (isExcluded(parent)) continue;
       // 被 .nbw 拆开的导航词（Front Page / Favorites / My Home）交给 translateAnchors 整词处理，
       // 否则会先被逐词翻译，拼出「首页 Page」这种碎片
       const anchor = parent.closest('a');
@@ -284,10 +313,11 @@
   function translateNodes(nodes) {
     let count = 0;
     for (const n of nodes) {
+      if (translatedNodes.has(n)) continue;
       const orig = n.nodeValue;
       const zh = lookup(orig.trim());
       if (!zh) continue;
-      if (records.some((r) => r.kind === 'text' && r.node === n)) continue;
+      translatedNodes.add(n);
       records.push({ kind: 'text', node: n, orig });
       n.nodeValue = zh;
       count++;
@@ -299,10 +329,22 @@
    * 6. 可选：在线机翻兜底（默认关闭）
    * ====================================================================== */
   const cache = new Map();
+  const utf8Encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+
+  function toUtf8Bytes(str) {
+    if (utf8Encoder) return utf8Encoder.encode(str);
+    const out = [];
+    for (let i = 0; i < str.length; i++) {
+      let c = str.charCodeAt(i);
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+      else out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+    }
+    return out;
+  }
 
   function md5(str) {
     function rl(n, c) { return (n << c) | (n >>> (32 - c)); }
-    function au(x, y) { const x4 = x & 0x40000000, y4 = y & 0x40000000, x8 = x & 0x80000000, y8 = y & 0x80000000; const r = (x & 0x3fffffff) + (y & 0x3fffffff); if (x4 & y4) return r ^ 0x80000000 ^ x8 ^ y8; if (x4 | y4) { if (r & 0x40000000) return r ^ 0xc0000000 ^ x8 ^ y8; return r ^ 0x40000000 ^ x8 ^ y8; } return r ^ x8 ^ y8; }
     function add32(a, b) { return (a + b) & 0xffffffff; }
     function cmn(q, a, b, x, s, t) { a = add32(add32(a, q), add32(x, t)); return add32(rl(a, s), b); }
     function ff(a, b, c, d, x, s, t) { return cmn((b & c) | (~b & d), a, b, x, s, t); }
@@ -310,14 +352,15 @@
     function hh(a, b, c, d, x, s, t) { return cmn(b ^ c ^ d, a, b, x, s, t); }
     function ii(a, b, c, d, x, s, t) { return cmn(c ^ (b | ~d), a, b, x, s, t); }
     function sb(s) {
-      const n = ((s.length + 8) >> 6) + 1;
+      const bytes = toUtf8Bytes(s);
+      const n = ((bytes.length + 8) >> 6) + 1;
       const b = new Array(n * 16).fill(0);
-      for (let i = 0; i < s.length; i++) b[i >> 2] |= s.charCodeAt(i) << ((i % 4) * 8);
-      b[s.length >> 2] |= 0x80 << ((s.length % 4) * 8);
-      b[n * 16 - 2] = s.length * 8;
+      for (let i = 0; i < bytes.length; i++) b[i >> 2] |= bytes[i] << ((i % 4) * 8);
+      b[bytes.length >> 2] |= 0x80 << ((bytes.length % 4) * 8);
+      b[n * 16 - 2] = bytes.length * 8;
       return b;
     }
-    const x = sb(str);
+    const x = sb(String(str));
     let a = 1732584193, b = -271733879, c = -1732584194, d = 271733878;
     for (let i = 0; i < x.length; i += 16) {
       const oa = a, ob = b, oc = c, od = d;
@@ -409,24 +452,26 @@
     const pending = [];
     let count = 0;
     for (const n of nodes) {
+      if (translatedNodes.has(n)) continue;
       const t = n.nodeValue.trim();
-      if (!translatable(t) || CJK.test(t)) continue;
-      if (records.some((r) => r.kind === 'text' && r.node === n)) continue;
+      if (!translatable(t)) continue;
       pending.push(n);
     }
     for (let i = 0; i < pending.length; i += 8) {
       const chunk = pending.slice(i, i + 8);
       const texts = chunk.map((n) => n.nodeValue.trim());
       const key = (k) => `${settings.engine}:${md5(k)}`;
-      const todo = texts.filter((t) => !cache.has(key(t)));
+      const todo = [...new Set(texts.filter((t) => !cache.has(key(t))))];
       if (todo.length) {
         const results = await translateBatch(todo);
         todo.forEach((t, idx) => cache.set(key(t), results[idx]));
       }
       for (const n of chunk) {
+        if (translatedNodes.has(n)) continue;
         const t = n.nodeValue.trim();
         const zh = cache.get(key(t));
         if (!zh || zh === t) continue;
+        translatedNodes.add(n);
         records.push({ kind: 'text', node: n, orig: n.nodeValue });
         n.nodeValue = zh;
         count++;
@@ -449,13 +494,13 @@
       const nodes = collectTextNodes(document.body || document.documentElement);
       count += translateNodes(nodes);
       count += translateAnchors();
-      const titleEl = document.head && document.head.querySelector('title');
       const title = document.title;
-      if (titleEl && title) {
+      if (!titleTranslated && title) {
         const zh = lookup(title.trim());
         if (zh) {
-          records.push({ kind: 'text', node: titleEl.firstChild, orig: title });
+          records.push({ kind: 'title', orig: title });
           document.title = zh;
+          titleTranslated = true;
           count++;
         }
       }
@@ -495,10 +540,27 @@
         <span class="ehzh-actions">
           <button type="button" class="ehzh-primary" data-act="now" title="手动翻译当前页面">翻译</button>
           <button type="button" data-act="undo" title="撤销本页所有翻译">撤销</button>
+          <button type="button" class="ehzh-icon" data-act="cfg" title="翻译设置" aria-label="翻译设置" aria-expanded="false">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
           <button type="button" class="ehzh-icon" data-act="hide" title="隐藏面板（双击页面空白处恢复）" aria-label="隐藏面板">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
         </span>
+      </div>
+      <div class="ehzh-cfg" hidden>
+        <label class="ehzh-cfg-row">
+          <span>自动翻译</span>
+          <input type="checkbox" class="ehzh-switch" data-cfg="auto" />
+        </label>
+        <label class="ehzh-cfg-row">
+          <span>机翻兜底</span>
+          <select class="ehzh-select" data-cfg="engine">
+            <option value="off">关闭（仅词库）</option>
+            <option value="google">Google 翻译</option>
+            <option value="mymemory">MyMemory</option>
+          </select>
+        </label>
       </div>
       <div class="ehzh-status-row">
         <span class="ehzh-dot" aria-hidden="true"></span>
@@ -514,7 +576,7 @@
       boxShadow: '0 20px 48px -12px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
       backdropFilter: 'blur(20px) saturate(160%)',
       WebkitBackdropFilter: 'blur(20px) saturate(160%)',
-      minWidth: '188px', maxWidth: '280px', userSelect: 'none', boxSizing: 'border-box',
+      minWidth: '210px', maxWidth: '280px', userSelect: 'none', boxSizing: 'border-box',
     });
     const st = document.createElement('style');
     st.textContent = `
@@ -527,11 +589,21 @@
       #ehzh-host button{all:unset;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;height:24px;padding:0 9px;border-radius:7px;font-size:11px;font-weight:500;background:rgba(255,255,255,.06);color:#e4e4e7;border:1px solid rgba(255,255,255,.08);transition:background 140ms cubic-bezier(.22,1,.36,1),border-color 140ms ease,color 140ms ease,transform 100ms ease}
       #ehzh-host button:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.16);color:#fff}
       #ehzh-host button:active{transform:scale(.96)}
-      #ehzh-host button:focus-visible{outline:2px solid #60a5fa;outline-offset:1px}
+      #ehzh-host button:focus-visible,#ehzh-host select:focus-visible,#ehzh-host input:focus-visible{outline:2px solid #60a5fa;outline-offset:1px}
       #ehzh-host button.ehzh-primary{background:#f4f4f5;color:#09090b;border-color:transparent;font-weight:600}
       #ehzh-host button.ehzh-primary:hover{background:#fff;color:#09090b}
       #ehzh-host button.ehzh-icon{width:24px;padding:0;background:transparent;border-color:transparent;color:#71717a}
       #ehzh-host button.ehzh-icon:hover{background:rgba(255,255,255,.08);color:#f4f4f5}
+      #ehzh-host button.ehzh-icon.is-active{background:rgba(59,130,246,.14);border-color:rgba(96,165,250,.3);color:#60a5fa}
+      #ehzh-host .ehzh-cfg{display:flex;flex-direction:column;gap:6px;margin-bottom:7px;padding:7px 8px;border-radius:9px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06)}
+      #ehzh-host .ehzh-cfg[hidden]{display:none}
+      #ehzh-host .ehzh-cfg-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:#a1a1aa}
+      #ehzh-host .ehzh-switch{position:relative;appearance:none;-webkit-appearance:none;width:28px;height:16px;margin:0;border-radius:999px;background:rgba(255,255,255,.13);border:1px solid rgba(255,255,255,.08);cursor:pointer;transition:background 150ms ease,border-color 150ms ease}
+      #ehzh-host .ehzh-switch::after{content:"";position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:#d4d4d8;transition:transform 150ms cubic-bezier(.22,1,.36,1),background 150ms ease}
+      #ehzh-host .ehzh-switch:checked{background:#3b82f6;border-color:#3b82f6}
+      #ehzh-host .ehzh-switch:checked::after{transform:translateX(12px);background:#fff}
+      #ehzh-host .ehzh-select{height:24px;padding:0 6px;border-radius:6px;background:rgba(0,0,0,.35);color:#f4f4f5;border:1px solid rgba(255,255,255,.09);font:inherit;font-size:11px;cursor:pointer}
+      #ehzh-host .ehzh-select option{background:#18181b;color:#f4f4f5}
       #ehzh-host .ehzh-status-row{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:8px;background:rgba(0,0,0,.26);border:1px solid rgba(255,255,255,.05);min-height:24px}
       #ehzh-host .ehzh-dot{width:6px;height:6px;border-radius:50%;flex:none;background:#71717a;transition:background 160ms ease,box-shadow 160ms ease}
       #ehzh-host[data-tone="ok"] .ehzh-dot{background:#34d399;box-shadow:0 0 0 3px rgba(52,211,153,.14)}
@@ -545,6 +617,12 @@
     (document.body || document.documentElement).appendChild(host);
 
     const out = host.querySelector('.ehzh-out');
+    const cfgBox = host.querySelector('.ehzh-cfg');
+    const autoInp = host.querySelector('[data-cfg="auto"]');
+    const engineSel = host.querySelector('[data-cfg="engine"]');
+    if (autoInp) autoInp.checked = Boolean(settings.auto);
+    if (engineSel) engineSel.value = ['off', 'google', 'mymemory'].includes(settings.engine) ? settings.engine : 'off';
+
     ui = {
       log(msg, kind = 'info') {
         out.textContent = msg;
@@ -555,6 +633,21 @@
         host.dataset.tone = n > 0 ? 'ok' : 'idle';
       },
     };
+    if (autoInp) {
+      autoInp.addEventListener('change', () => {
+        settings.auto = autoInp.checked;
+        store.set('settings', settings);
+        ui.log(settings.auto ? '已开启自动翻译' : '已关闭自动翻译', 'info');
+        if (settings.auto) translateDocument().catch(() => {});
+      });
+    }
+    if (engineSel) {
+      engineSel.addEventListener('change', () => {
+        settings.engine = engineSel.value;
+        store.set('settings', settings);
+        ui.log(settings.engine === 'off' ? '已切换为仅内置词库' : `机翻兜底：${settings.engine}`, 'info');
+      });
+    }
     host.addEventListener('click', async (e) => {
       const btn = e.target.closest('button');
       if (!btn) return;
@@ -570,6 +663,11 @@
       } else if (act === 'undo') {
         revertAll();
         ui.log('已撤销', 'info');
+      } else if (act === 'cfg') {
+        const opening = cfgBox.hidden;
+        cfgBox.hidden = !opening;
+        btn.classList.toggle('is-active', opening);
+        btn.setAttribute('aria-expanded', opening ? 'true' : 'false');
       } else if (act === 'hide') {
         host.style.display = 'none';
         document.addEventListener('dblclick', () => { host.style.display = ''; }, { once: true });
@@ -596,12 +694,16 @@
 
   let timer = null;
   function scheduleTranslate() {
+    if (!settings.auto) return;
     clearTimeout(timer);
-    timer = setTimeout(() => translateDocument().catch(() => {}), 450);
+    timer = setTimeout(() => {
+      if (settings.auto) translateDocument().catch(() => {});
+    }, 450);
   }
 
   function watchMutations() {
     const mo = new MutationObserver((muts) => {
+      if (!settings.auto) return;
       for (const m of muts) {
         if (m.type !== 'childList') continue;
         for (const node of m.addedNodes) {

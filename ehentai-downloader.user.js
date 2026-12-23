@@ -4,7 +4,7 @@
 // @updateURL    https://raw.githubusercontent.com/GX6zm/ehentai-read/main/ehentai-downloader.user.js
 // @downloadURL  https://raw.githubusercontent.com/GX6zm/ehentai-read/main/ehentai-downloader.user.js
 // @homepageURL  https://github.com/GX6zm/ehentai-read
-// @version      1.5.0
+// @version      1.6.0
 // @description  在 E-Hentai / ExHentai 一键打包下载画廊原图：多画廊队列、断点续传、失败重试、限速保护、逐图存文件夹
 // @author       local
 // @match        https://e-hentai.org/*
@@ -260,7 +260,9 @@
     }
     async finalize() {
       await this.zip.finish();
-      return new Blob(this.parts, { type: 'application/zip' });
+      const blob = new Blob(this.parts, { type: 'application/zip' });
+      this.parts.length = 0;
+      return blob;
     }
     get size() { return this.total; }
   }
@@ -346,26 +348,7 @@
     }
   }
 
-  /**
-   * 发一个 GET。
-   * 同源（e-hentai.org 的页面、/fullimg/）走页面 fetch：登录 cookie 一定带上。
-   * 早先全走 GM_xmlhttpRequest，某些浏览器/版本下它不带 e-hentai 的 cookie，
-   * 于是已登录的用户也会被当成匿名，/fullimg/ 跳登录页，只剩 hath 的重采样 webp。
-   * 跨域（*.hath.network 图床）才需要 GM_xmlhttpRequest 绕 CORS。
-   */
-  function gmRequest(url, { binary = false, timeout = 90000 } = {}) {
-    if (sameOrigin(url) && typeof fetch === 'function') {
-      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeout) : null;
-      return fetch(url, { credentials: 'include', signal: ctrl ? ctrl.signal : undefined })
-        .then(async (res) => {
-          const buf = await res.arrayBuffer();
-          return binary
-            ? { status: res.status, response: buf }
-            : { status: res.status, responseText: new TextDecoder('utf-8').decode(buf) };
-        })
-        .finally(() => { if (timer) clearTimeout(timer); });
-    }
+  function gmXhrRequest(url, { binary = false, timeout = 90000 } = {}) {
     return new Promise((resolve, reject) => {
       let settled = false;
       const done = (fn, v) => { if (!settled) { settled = true; fn(v); } };
@@ -384,6 +367,34 @@
         done(reject, e);
       }
     });
+  }
+
+  /**
+   * 发一个 GET。
+   * 同源（e-hentai.org 的页面、/fullimg/）走页面 fetch：登录 cookie 一定带上；
+   * 若同源 /fullimg/ 经 302 跳转到跨域 hath 节点触发 CORS 失败，立刻回退 GM_xmlhttpRequest。
+   * 跨域（*.hath.network 图床）直接走 GM_xmlhttpRequest 绕 CORS。
+   */
+  function gmRequest(url, { binary = false, timeout = 90000 } = {}) {
+    if (sameOrigin(url) && typeof fetch === 'function') {
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeout) : null;
+      return fetch(url, { credentials: 'include', signal: ctrl ? ctrl.signal : undefined })
+        .then(async (res) => {
+          const buf = await res.arrayBuffer();
+          return binary
+            ? { status: res.status, response: buf }
+            : { status: res.status, responseText: new TextDecoder('utf-8').decode(buf) };
+        })
+        .catch((err) => {
+          if (err && err.name !== 'AbortError' && typeof GM_xmlhttpRequest === 'function') {
+            return gmXhrRequest(url, { binary, timeout });
+          }
+          throw err;
+        })
+        .finally(() => { if (timer) clearTimeout(timer); });
+    }
+    return gmXhrRequest(url, { binary, timeout });
   }
 
   const BAN_PATTERNS = [
@@ -631,15 +642,17 @@
    * 未登录 E-Hentai 时 /fullimg/ 会跳到登录页，只能退到 hath.network 的重采样 webp；
    * Windows 照片查看器默认没有 WebP 解码器，存成 .webp 一样打不开，所以默认转码。
    */
-  async function convertToJpeg(ab) {
+  async function convertToJpeg(ab, kind) {
+    let bmp = null;
+    const canvas = document.createElement('canvas');
     try {
-      const blob = new Blob([ab], { type: 'image/webp' });
-      const bmp = await createImageBitmap(blob);
-      const canvas = document.createElement('canvas');
+      const mime = kind === 'avif' ? 'image/avif' : 'image/webp';
+      const blob = new Blob([ab], { type: mime });
+      bmp = await createImageBitmap(blob);
       canvas.width = bmp.width;
       canvas.height = bmp.height;
       const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#fff'; // webp 可能有透明底，铺白底避免变黑
+      ctx.fillStyle = '#fff'; // webp/avif 可能有透明底，铺白底避免变黑
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(bmp, 0, 0);
       const out = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.92));
@@ -647,6 +660,12 @@
       return new Uint8Array(await out.arrayBuffer());
     } catch (e) {
       return null;
+    } finally {
+      if (bmp && typeof bmp.close === 'function') {
+        try { bmp.close(); } catch (_) { /* ignore */ }
+      }
+      canvas.width = 0;
+      canvas.height = 0;
     }
   }
 
@@ -747,6 +766,7 @@
 
       let lastTick = Date.now();
       let lastDone = 0;
+      let lastSavedDone = 0;
       let speed = 0;   // 页/秒（算 ETA）
       let lastBytes = 0;
       let bps = 0;     // 字节/秒（显示速度）
@@ -773,6 +793,10 @@
             if (!abortErr) abortErr = e;
             return;
           }
+          if (this.doneCount - lastSavedDone >= 20) {
+            lastSavedDone = this.doneCount;
+            this._saveState();
+          }
           const now = Date.now();
           const dt = now - lastTick;
           if (dt > 800) {
@@ -791,7 +815,6 @@
               size: sink.size,
               bps,
             });
-            if (this.doneCount % 20 === 0) this._saveState();
           }
         }
       };
@@ -915,7 +938,7 @@
             }
             if (kind === 'webp' || kind === 'avif') {
               if (settings.webpToJpg !== false) {
-                const conv = await convertToJpeg(data);
+                const conv = await convertToJpeg(data, kind);
                 if (conv && imageKind(conv) === 'jpg') { data = conv; kind = 'jpg'; }
               }
               if (!this._webpHinted) {
@@ -1054,7 +1077,7 @@
     setTimeout(() => {
       a.remove();
       URL.revokeObjectURL(url);
-    }, 120000);
+    }, 30000);
   }
 
   /* =========================================================================
@@ -1278,10 +1301,10 @@
       transition: border-color 140ms ease, background 140ms ease;
     }
     input[type=text]::placeholder, textarea::placeholder { color: #52525b; }
-    input[type=text]:hover, input[type=number]:hover, select:hover { border-color: rgba(255, 255, 255, 0.16); }
+    input[type=text]:hover, input[type=number]:hover, textarea:hover, select:hover { border-color: rgba(255, 255, 255, 0.16); }
     select { cursor: pointer; }
     select option { background: #18181b; color: #f4f4f5; }
-    textarea { resize: vertical; min-height: 46px; }
+    textarea { resize: vertical; min-height: 36px; max-height: 110px; line-height: 1.45; }
     .qlist {
       display: flex; flex-direction: column; gap: 4px;
       max-height: 112px; overflow: auto;
@@ -1428,7 +1451,7 @@
           </div>
           <div class="qlist" id="qlist"></div>
           <div class="row">
-            <input type="text" id="inp-urls" placeholder="粘贴画廊链接，Ctrl+Enter 加入队列">
+            <textarea id="inp-urls" rows="2" placeholder="粘贴画廊链接（每行一个），点「加入队列」或 Ctrl+Enter"></textarea>
           </div>
           <div class="row grid-2">
             <button class="btn" id="btn-page" type="button">抓取本页画廊</button>
@@ -1583,6 +1606,16 @@
     });
 
     /* ---------- 任务控制 ---------- */
+    const inp = $('inp-urls');
+    const enqueueInput = () => {
+      const lines = inp.value.split(/[\s,]+/).filter(Boolean);
+      if (!lines.length) return -1;
+      const added = addToQueue(lines);
+      if (added > 0) inp.value = '';
+      else api.log('输入框中没有有效的画廊链接', 'warn');
+      return added;
+    };
+
     const enqueueCurrent = () => {
       const info = parseGalleryUrl(location.href);
       if (!info) { api.log('当前页面不是画廊页', 'warn'); return 0; }
@@ -1597,7 +1630,10 @@
       if (!queueRunning) runQueue();
     });
 
-    $('btn-queue').addEventListener('click', enqueueCurrent);
+    $('btn-queue').addEventListener('click', () => {
+      if (inp.value.trim()) enqueueInput();
+      else enqueueCurrent();
+    });
 
     $('btn-go').addEventListener('click', () => {
       if (queueRunning) { api.log('队列已在运行'); return; }
@@ -1645,16 +1681,11 @@
       }
     });
 
-    const inp = $('inp-urls');
     inp.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-        addToQueue(inp.value.split(/[\s,]+/));
-        inp.value = '';
+        e.preventDefault();
+        enqueueInput();
       }
-    });
-    inp.addEventListener('change', () => {
-      const lines = inp.value.split(/[\s,]+/).filter(Boolean);
-      if (lines.length > 1) { addToQueue(lines); inp.value = ''; }
     });
 
     if (parseGalleryUrl(location.href)) showPanel();
@@ -1703,7 +1734,8 @@
     for (let p = 0; p < maxPages; p++) {
       ui.log(`抓取收藏夹第 ${p + 1} 页…`);
       const html = await fetchText(next, { label: '收藏夹' });
-      const found = collectPageGalleries(new DOMParser().parseFromString(html, 'text/html'));
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const found = collectPageGalleries(doc);
       let added = 0;
       for (const u of found) {
         if (seen.has(u)) continue;
@@ -1712,7 +1744,6 @@
         added++;
       }
       if (added === 0) break;
-      const doc = new DOMParser().parseFromString(html, 'text/html');
       const link = Array.from(doc.querySelectorAll('a[href]')).find((a) =>
         /favorites\.php\?next=/.test(a.getAttribute('href') || '')
       );
@@ -1749,14 +1780,17 @@
           const t = meta.textContent.trim();
           if (t) ui.info(t);
         }
-        // 刷新后如果这个画廊有存档，提示可以直接续传，不用重新解析
+        // 刷新后如果这个画廊有存档，提示可以复用已缓存链接（文件夹模式会直接跳过已落盘文件）
         const saved = store.get('state.' + info.gid, null);
         if (saved && saved.ver === STATE_VER) {
           const totalPages = (saved.urls || []).length || (saved.pageUrls || []).length;
           const doneN = (saved.done || []).length;
           if (totalPages && doneN < totalPages) {
             const when = saved.savedAt ? new Date(saved.savedAt).toLocaleTimeString() : '';
-            ui.log(`检测到未完成存档：已下载 ${doneN}/${totalPages} 张（${when}）。点「下载本画廊」即从断点继续`, 'warn');
+            const hint = settings.mode === 'folder'
+              ? '点「下载本画廊」将跳过已保存文件并继续'
+              : 'ZIP 模式将复用已缓存链接重新打包（切至文件夹模式可断点跳过已落盘文件）';
+            ui.log(`检测到未完成存档：上次完成 ${doneN}/${totalPages} 张（${when}）。${hint}`, 'warn');
           }
         }
       }
